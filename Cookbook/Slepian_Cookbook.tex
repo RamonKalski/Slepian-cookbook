@@ -1,0 +1,981 @@
+\documentclass[11pt]{report}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{./images/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6em}
+
+% code listings: recipes are read straight from the code folder
+\lstset{
+  language=Matlab,
+  basicstyle=\ttfamily\small,
+  commentstyle=\color{teal!70!black},
+  keywordstyle=\color{blue!60!black},
+  stringstyle=\color{red!60!black},
+  frame=single,
+  rulecolor=\color{gray!50},
+  backgroundcolor=\color{gray!5},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  upquote=true
+}
+\newcommand{\recipe}[1]{\lstinputlisting[title={\texttt{code/\detokenize{#1}.m}}]{code/#1.m}}
+\newcommand{\fn}[1]{\texttt{#1}}
+\newcommand{\todo}[1]{\textcolor{red}{[TO DO: #1]}}
+\newcommand{\placeholder}[1]{\fbox{\parbox{0.9\linewidth}{\centering\vspace{2em}\textcolor{gray}{Figure placeholder: #1}\vspace{2em}}}}
+
+% Author list carried over from the earlier cookbook files; R. Kalski was R. A. Richardson.
+\title{The Slepian Cookbook\\[0.5em]\large Recipes for spherical harmonics, Slepian functions\\and regional potential-field inversion in MATLAB and Octave}
+\author{R.~Kalski, H.~A.~Werth, A.~C.~Mills (Ed.) and A.~Plattner}
+\date{Draft, December 2026}
+
+\begin{document}
+\maketitle
+\tableofcontents
+
+%======================================================================
+\chapter*{How to use this cookbook}
+\addcontentsline{toc}{chapter}{How to use this cookbook}
+
+This cookbook is a set of short, working recipes for the Slepian software. Each recipe is a small script that runs on its own. You change the numbers in its \textit{settings} block at the top, run it, and get a figure. Every script is printed in full in this document and is also saved in the \texttt{code} folder next to it, so you never have to copy code out of a PDF.
+
+The \texttt{edu} folder holds longer tutorials that explain the mathematics. This cookbook is the practical companion: it shows how to do each task, in the fewest steps, and points to the tutorial chapter when you want to know why.
+
+\textbf{The recipes build on each other.} Chapters~\ref{ch:start} and~\ref{ch:setup} explain the conventions and the setup that every later recipe assumes. After that you can jump to the task you need.
+
+\begin{center}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+If you want to\ldots & go to \\
+\midrule
+draw a spherical harmonic or a field given by coefficients & Chapter~\ref{ch:sh} \\
+make Slepian functions for a region & Chapter~\ref{ch:slep} \\
+fit scattered data on the surface & Chapter~\ref{ch:fit} \\
+work with data measured at altitude (for example by a satellite) & Chapters~\ref{ch:alt} and~\ref{ch:inv} \\
+work with three-component (vector) data & Chapters~\ref{ch:vsh}, \ref{ch:vslep} and~\ref{ch:vinv} \\
+prepare real data, thin it, estimate local spectra or export maps & Chapter~\ref{ch:real} \\
+look up a function quickly & Appendix~\ref{app:ref} \\
+fix an error & Appendix~\ref{app:trouble} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Remaking the figures.} \texttt{code/make\_all\_figures.m} runs every recipe and saves its figures in the \texttt{images} folder. Run \texttt{initialize} first.
+
+\paragraph{About the figures.} Every figure made for this edition was produced by running the printed script, unchanged, in Octave 8.4 (an open-source program that runs most MATLAB code). Random numbers differ between runs, so your figures will look similar but not identical. The continent outlines in the figures come from stand-in files built from Natural Earth (a public-domain map data set), because the original outline files were not available for download when this edition was made (see Section~\ref{sec:datafiles}). Region shapes may therefore differ slightly from the official ones. A few figures in Chapter~\ref{ch:real} were made with the separate Python version of the software; their captions say so.
+
+%======================================================================
+\chapter{Before you start: conventions}\label{ch:start}
+
+Most mistakes with this software come from mixing up units, coordinate conventions or coefficient orderings. This chapter collects them in one place. Read it once; come back to it when a result looks wrong.
+
+\section{A few terms}
+
+\begin{description}
+\item[Spherical harmonic.] A standard pattern on the sphere, labeled by a \textit{degree} $l$ ($0, 1, 2, \dots$) and an \textit{order} $m$ ($-l \le m \le l$). Higher degrees have finer detail. Any smooth field on a sphere can be written as a weighted sum of spherical harmonics; the weights are the \textit{coefficients}.
+\item[Bandwidth $L$.] The highest degree kept in a sum. A sum up to degree $L$ has $(L+1)^2$ coefficients and resolves features down to about $180^\circ/L$ across.
+\item[Slepian function.] A weighted sum of spherical harmonics, up to degree $L$, chosen so that as much of its energy as possible lies inside a region. Each one comes with a \textit{concentration value} between 0 and 1: the fraction of its energy inside the region. Slepian functions with values near 1 are used to describe data from that region.
+\item[Shannon number $N$.] Roughly how many Slepian functions are well concentrated in a region. It equals $(L+1)^2$ times the region's area as a fraction of the sphere.
+\item[Potential field.] A field that is the gradient of a scalar \textit{potential}, such as the gravity field or the magnetic field of the crust above the surface. Satellites usually measure the gradient (for example the radial magnetic field), not the potential itself.
+\item[Altitude-cognizant.] Slepian functions that take into account that the data were measured above the surface where the sources sit.
+\item[Inversion.] Working backward from measured data to the model (here, the potential on the planet's surface) that best explains them.
+\end{description}
+
+\section{Coordinates and units}
+
+\begin{itemize}
+\item Longitude runs from 0 to 360 degrees east. Latitude runs from $-90$ (south pole) to $90$ (north pole) degrees.
+\item Many functions want \textbf{colatitude} $\theta$ (0 at the north pole, $\pi$ at the south pole) and longitude $\phi$, both in \textbf{radians}:
+\begin{lstlisting}
+theta = (90 - lat)*pi/180;
+phi = lon*pi/180;
+\end{lstlisting}
+\item \fn{plotplm} wants longitude and latitude (not colatitude) in radians when you give it a grid. \fn{plm2xyz} takes and returns degrees.
+\item Grids in the toolbox run from north to south. The recipes use \texttt{lat = 90:-res:-90} so that grids line up with the output of \fn{plm2xyz}.
+\item Radii are in whatever unit you choose, as long as you use the same unit everywhere. The recipes use kilometers.
+\item In vector fields the three parts are \textbf{radial} (outward), \textbf{colatitudinal} (pointing \textbf{south}) and \textbf{longitudinal} (pointing east). To draw arrows on a longitude--latitude map, the northward part is \textit{minus} the colatitudinal part:
+\begin{lstlisting}
+quiver(lon, lat, east_part, -colatitude_part)
+\end{lstlisting}
+\end{itemize}
+
+\section{How coefficients are stored}\label{sec:ordering}
+
+The same coefficients can be stored in three ways. Using the wrong one gives a field that looks like noise.
+
+\begin{description}
+\item[\texttt{lmcosi} table.] One row per degree and non-negative order: \texttt{[l m cosine-coefficient sine-coefficient]}. This is what \fn{plm2xyz}, \fn{plotplm}, \fn{elm2xyz} and \fn{plm2rnd} use.
+\item[ADDMON vector.] A single column. For each degree, order 0 comes first, then the cosine and sine terms for order 1, then order 2, and so on: $m = 0, -1, 1, -2, 2, \dots$ grouped by degree as in the \texttt{lmcosi} table.
+\item[ADDMOUT vector.] A single column. For each degree, the orders run from $-l$ to $l$.
+\end{description}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{L{0.55\linewidth}Y}
+\toprule
+Function & Coefficient layout \\
+\midrule
+\fn{glmalpha}, \fn{glmalphaptoJ}, \fn{glmalphapotup}, \fn{glmalphaup}, \fn{gradvecglmalpha}, \fn{gradvecglmalphaup}, \fn{inoutgradvecglmalpha}, \fn{outgradvecglmalpha}, \fn{torvecglmalpha} & output in ADDMOUT \\
+\fn{LocalIntField}, \fn{LocalIntExtField} & output in ADDMON \\
+\fn{lmcosi2coef(lmcosi)} & gives ADDMON; \fn{lmcosi2coef(lmcosi,1)} gives ADDMOUT \\
+\fn{coef2lmcosi(coef)} & expects ADDMON; \fn{coef2lmcosi(coef,1)} expects ADDMOUT \\
+\fn{fcoef2flmcosi}, \fn{flmcosi2fcoef} & same, for fields with no degree 0 (the $F_{lm}$ and $C_{lm}$) \\
+\fn{out2on(coef,L)} & converts ADDMOUT to ADDMON \\
+\fn{rGscal}, \fn{rGvec}, \fn{evalManyCoefPotUpInt} & ADDMON by default; last input 1 for ADDMOUT \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Two normalizations}\label{sec:norm}
+
+The toolbox uses two scalings of the spherical harmonics.
+
+\begin{itemize}
+\item \textbf{4$\pi$-normalized}, used by \fn{plm2xyz}, \fn{plotplm}, \fn{xyz2plm} and \fn{plm2rnd}.
+\item \textbf{Unit-normalized} ($Y_{00} = 1/\sqrt{4\pi}$), used by \fn{ylm}, \fn{elm}, \fn{flm}, \fn{blmclm}, \fn{rGscal}, \fn{rGvec}, \fn{evalManyCoefPotUpInt} and \fn{LocalIntField}.
+\end{itemize}
+
+A coefficient vector used with the second group describes the same field as that vector divided by $\sqrt{4\pi}$ used with the first group. That is why the inversion recipes plot results with \texttt{coef2lmcosi(coef/sqrt(4*pi))}.
+
+\fn{ylm} also uses a different sign convention than \fn{plm2xyz} (a factor $(-1)^m$). Do not evaluate a field with \fn{ylm} and compare it with data made by \fn{plm2xyz}; Chapter~\ref{ch:fit} shows what goes wrong.
+
+\section{Sorting}
+
+For named regions and outlines, Slepian functions come sorted from best to worst concentrated. For polar caps from \fn{glmalpha} they come grouped by order instead, so sort them yourself:
+\begin{lstlisting}
+[V, order] = sort(V, 'descend');
+G = G(:, order);
+\end{lstlisting}
+
+\section{Saved results}
+
+Computing Slepian functions can take minutes the first time. The toolbox saves results in the \texttt{IFILES} folder and reloads them the next time you ask for the same region, bandwidth and radii. If you change how a region is defined (for example you edit an outline file), delete the matching saved files so they are rebuilt.
+
+\section{Getting help on a function}
+
+Every function has a help section. Type \texttt{help glmalpha} (or any function name) to see its inputs, outputs and examples. Many functions also have built-in demonstrations, for example \texttt{plm2xyz('demo1')}.
+
+%======================================================================
+\chapter{Setting up}\label{ch:setup}
+
+\section{MATLAB}
+
+\begin{enumerate}
+\item Download or clone the Slepian repository and open MATLAB in its folder.
+\item Run \texttt{setup} once. It downloads the toolbox folders (\texttt{slepian\_alpha}, \texttt{slepian\_bravo}, \ldots, \texttt{slepian\_hotel} and others) from GitHub, creates the \texttt{IFILES} folder tree where results are saved, and downloads a few data files.
+\item Run \texttt{initialize} at the start of every session. It tells MATLAB where the functions and the \texttt{IFILES} folder are. To work from another folder, set \texttt{slepdir} at the top of \texttt{initialize.m} to the full path of the Slepian folder and copy the file to your working folder.
+\item Check that it works:
+\begin{lstlisting}
+plotplm(3, 2, 1, 1)
+\end{lstlisting}
+This should draw the degree-3, order-2 spherical harmonic on a Mollweide map.
+\end{enumerate}
+
+The \fn{plotplm} methods that draw a three-dimensional globe (method 2) use a function from the MATLAB Financial Toolbox in some versions. If you do not have it, use method 1 (Mollweide map) or 4 (flat map).
+
+\section{Octave}
+
+Octave is a free program that runs most MATLAB code. Run \texttt{setup} and then \texttt{prep\_octave} once, and \texttt{initialize\_octave} at the start of every session. See \texttt{README\_Octave.txt} and Appendix~\ref{app:trouble} for known differences.
+
+\section{The data files}\label{sec:datafiles}
+
+\texttt{setup.m} and \texttt{prep\_octave.m} download a small set of data files: continent outlines (\texttt{cont.mtl}, \texttt{cost.mtl}, \texttt{conm.mat}), plate boundaries (\texttt{plates.mtl}, \texttt{platm.mat}), Earth constants (\texttt{Earth.mat}), the red-white-blue color map (\texttt{kelim.mat}) and region outlines (\texttt{Africa.mat}, \texttt{Eurasia.mat}, \ldots).
+
+In December 2026 most of these addresses no longer worked: the files at \texttt{geoweb.princeton.edu} returned ``404 Not Found'' (only \texttt{kelim.mat} downloaded), and \texttt{alainplattner.net} returned a web page instead of the files. Without them, named regions (\texttt{'africa'} and others) and continent outlines on maps fail. Polar caps, rings and outlines you give yourself still work.
+
+\todo{find a current source for these files, or keep a copy in this repository, and update setup.m and prep\_octave.m.}
+
+%======================================================================
+\chapter{Scalar spherical harmonics}\label{ch:sh}
+
+For the mathematics, see Chapter~1 in the \texttt{edu} folder.
+
+\section{Plot one spherical harmonic}
+
+\recipe{single_harmonic}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\linewidth]{single_harmonic_1}
+\includegraphics[width=0.49\linewidth]{single_harmonic_2}
+\caption{The harmonic $Y_{3,-2}$ on a flat map (left) and a Mollweide map (right). Red and blue are opposite signs; white is zero.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item \fn{ylm} evaluates the harmonic on every combination of the colatitudes and longitudes you give it, so \texttt{Y} has one row per latitude and one column per longitude.
+\item The fourth input to \fn{plotplm} picks the map: 1 Mollweide, 2 globe, 4 flat map, 5 and 6 views from above the north and south pole.
+\item \texttt{kelicol(1)} applies the red-white-blue color map. Setting the color range symmetric with \fn{caxis} makes zero white.
+\item A quicker way for a single harmonic is \texttt{plotplm(l, m, 1, method)}, where the third input picks the cosine (1) or sine (2) part.
+\end{itemize}
+
+\section{Evaluate a harmonic at scattered points}
+
+Data are rarely on a grid. This recipe evaluates a harmonic at random points inside a spherical cap.
+
+\recipe{harmonic_at_points}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{harmonic_at_points_1}
+\caption{$Y_{3,-2}$ at random points inside a $120^\circ$ cap centered at longitude $30^\circ$, colatitude $40^\circ$.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item The eighth input to \fn{ylm}, \texttt{irr = 1}, says the inputs are pairs of points, not the edges of a grid. The empty brackets keep the default values of the inputs in between; type \texttt{help ylm} to see them.
+\item \fn{randpatch} gives points spread evenly by area inside a cap. For named regions use \fn{randinpoly} (Chapter~\ref{ch:fit}).
+\end{itemize}
+
+\section{Add harmonics together}
+
+\recipe{harmonic_combination}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{harmonic_combination_1}
+\caption{A weighted sum of three harmonics.}
+\end{figure}
+
+\section{A field from its coefficients, and its power spectrum}
+
+In practice a field is given by a table of coefficients rather than by a few harmonics. This recipe makes a random table, sets one coefficient by hand, draws the field and plots how its power is spread over the degrees.
+
+\recipe{field_from_coefficients}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\linewidth]{field_from_coefficients_1}
+\includegraphics[width=0.49\linewidth]{field_from_coefficients_2}
+\caption{Left: a random field up to degree 20. Right: its power per degree. The power falls with degree as set by the slope \texttt{bta}; the point at degree 2 is high because of the coefficient set by hand.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item \fn{plm2rnd}\texttt{(L, bta)} makes random coefficients whose power falls as $l^{\,\mathrm{bta}}$. With \texttt{bta = 0} every degree has the same power.
+\item Rows of the \texttt{lmcosi} table are found by degree and order, as in the line with \fn{find}. Column 3 holds the cosine coefficient and column 4 the sine coefficient.
+\item \fn{plm2xyz} also evaluates at scattered points: \texttt{plm2xyz(lmcosi, lat, lon)} with latitude and longitude as column vectors in degrees.
+\item To go the other way, from a gridded field to coefficients, use \fn{xyz2plm}.
+\item \texttt{plotplm(lmcosi, [], [], 3)} draws the spectrum directly.
+\end{itemize}
+
+%======================================================================
+\chapter{Scalar Slepian functions}\label{ch:slep}
+
+For the mathematics, see Chapter~2 in the \texttt{edu} folder and [Simons 2006].
+
+All recipes here follow the same three steps: compute the coefficients of the Slepian functions, pick a column, and draw it.
+
+\section{A named region}
+
+\recipe{slepian_named_region}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{slepian_named_region_1}
+\caption{Slepian functions 1, 2 and 5 for Africa at bandwidth $L=20$. All three are almost entirely inside the region.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item Each column of \texttt{G} holds the coefficients of one Slepian function, best concentrated first. \texttt{V} holds the matching concentration values.
+\item The named regions are \texttt{'england'}, \texttt{'eurasia'}, \texttt{'namerica'}, \texttt{'australia'}, \texttt{'greenland'}, \texttt{'africa'}, \texttt{'samerica'}, \texttt{'amazon'}, \texttt{'orinoco'}, \texttt{'antarctica'}, \texttt{'contshelves'} and \texttt{'alloceans'}. Each is also a function that returns the region's outline: \texttt{XY = africa();}.
+\item \texttt{plm2xyz(lmcosi, res, box)} evaluates only inside the box \texttt{[west north east south]}, which is faster and gives a zoomed map.
+\item To widen a region by a margin, give \texttt{\{'africa' 2\}} instead of \texttt{'africa'} (here a $2^\circ$ margin). This needs \fn{bufferm} from the MATLAB Mapping Toolbox.
+\item \texttt{plotslep(G, k)} is a one-line way to plot function \texttt{k}.
+\end{itemize}
+
+\section{How many functions are well concentrated?}
+
+\recipe{slepian_eigenvalues}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{slepian_eigenvalues_1}
+\caption{Concentration values for Africa at $L=20$. They stay near 1, then drop to near 0. The drop happens near the Shannon number.}
+\end{figure}
+
+The Shannon number is a guide for how many functions describe data from the region well. Chapter~\ref{ch:inv} shows how to choose the number more carefully.
+
+\section{A polar cap}
+
+\recipe{slepian_polar_cap}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{slepian_polar_cap_1}
+\caption{The best-concentrated function for a $40^\circ$ cap around the north pole, seen from above the pole. The sign of a Slepian function is arbitrary.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item The third input to \fn{glmalpha} is 1 for a single cap and 2 for a double cap (two caps, one at each pole, each of radius \texttt{TH}).
+\item For caps the output is grouped by order, not sorted; the recipe sorts it.
+\end{itemize}
+
+\section{A ring}
+
+\recipe{slepian_ring}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{slepian_ring_1}
+\caption{The best function for the band between colatitudes $40^\circ$ and $70^\circ$.}
+\end{figure}
+
+The first run for a ring can take several minutes; later runs load the saved result.
+
+\section{A cap centered anywhere}
+
+\recipe{slepian_rotated_cap}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{slepian_rotated_cap_1}
+\caption{The best function for a $20^\circ$ cap centered at longitude $180^\circ$, colatitude $45^\circ$.}
+\end{figure}
+
+\fn{glmalphaptoJ} computes only the first \texttt{J} functions, roughly the best of each order first. Its help notes that this is not guaranteed to match the overall best \texttt{J}.
+
+\section{A region you outline yourself}
+
+\recipe{slepian_custom_region}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{slepian_custom_region_1}
+\caption{The best function for a box drawn by hand (black outline).}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item The outline is a two-column list \texttt{[lon lat]} in degrees. Close it by repeating the first point, and list the points clockwise.
+\item The results are saved under a code made from the outline's numbers, so a changed outline is computed fresh.
+\end{itemize}
+
+%======================================================================
+\chapter{Fitting data on the surface}\label{ch:fit}
+
+A main use of Slepian functions is describing data that cover only part of the sphere. This recipe makes synthetic data at random points in a region and fits them by least squares with the region's first $J$ Slepian functions. Because the data are synthetic, the fit can be compared with the truth.
+
+\recipe{fit_regional_data}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{fit_regional_data_1}
+\caption{Left: synthetic data inside North America. Middle: the field the data came from. Right: the field rebuilt from 28 Slepian functions. Inside the region the fit follows the truth; outside it fades to zero, because the data say nothing there.}
+\end{figure}
+
+\textbf{How it works}
+\begin{enumerate}
+\item \texttt{Geval} holds the value of each of the $J$ Slepian functions at each data point.
+\item The best-fitting weights solve $\mathtt{Geval}^{\mathsf T}\,\mathtt{gcoef} \approx \mathtt{data}$ in the least-squares sense; the backslash line does this.
+\item Multiplying the weights by the Slepian coefficients gives ordinary spherical-harmonic coefficients, which can be drawn like any field.
+\end{enumerate}
+
+\textbf{Notes}
+\begin{itemize}
+\item The rule $J \approx 1.5N$ is a starting point. More functions fit the data more closely but also follow noise more closely (Chapter~\ref{ch:inv}).
+\item With $L=20$ the field has $(L+1)^2 = 441$ coefficients, but only about 25 Slepian functions are concentrated in North America, so 28 weights describe the regional field.
+\end{itemize}
+
+\paragraph{A change from the earlier cookbook.} The earlier version evaluated the Slepian functions with \texttt{ylm(..., lon*pi/180+pi, ...)}. Run as written, that version left a misfit 2.5 times larger than the data themselves, because \fn{ylm} and \fn{plm2xyz} use different sign conventions (Section~\ref{sec:norm}). This recipe evaluates the functions with \fn{evalManyCoefPotUpInt}, which matches \fn{plm2xyz} up to the factor $\sqrt{4\pi}$, and leaves a misfit of about 0.25.
+
+%======================================================================
+\chapter{Altitude-cognizant scalar Slepian functions}\label{ch:alt}
+
+Satellites measure fields hundreds of kilometers above the sources. With height, fine detail fades faster than broad features. Altitude-cognizant Slepian functions are built for this: they are the functions on the surface whose signal \textit{at the data altitude} is best concentrated in the region. See Chapter~3 in the \texttt{edu} folder and [Plattner and Simons 2017].
+
+There are two kinds, for two kinds of data:
+
+\begin{center}
+\begin{tabularx}{\linewidth}{YL{0.3\linewidth}L{0.25\linewidth}}
+\toprule
+Data measured & Function & Region shifted anywhere \\
+\midrule
+the potential itself & \fn{glmalphapotup} & \fn{glmalphapotuptoJp} \\
+its radial derivative (for example the radial magnetic field) & \fn{glmalphaup} & \fn{glmalphauptoJp} \\
+all three parts of its gradient & \fn{gradvecglmalphaup} (Chapter~\ref{ch:vinv}) & \fn{gradvecglmalphauptoJp} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+All take the region, the bandwidth \texttt{L}, the data radius \texttt{rsat} and the planet radius \texttt{rplanet}. The region can be a named region, a cap radius, two radii \texttt{[outer inner]} for a ring, or an outline.
+
+\section{For potential data}
+
+\recipe{altitude_potential_slepian}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{altitude_potential_slepian_1}
+\caption{The best function for potential data over Africa: on the surface (left) and continued up to 400\,km (right). Each panel has its own color range.}
+\end{figure}
+
+\fn{potup}\texttt{(coef, rsat, rplanet, L, 0)} continues coefficients upward from \texttt{rplanet} to \texttt{rsat}; with last input 1 it continues downward.
+
+\section{For radial-derivative data}
+
+\recipe{altitude_radial_slepian}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{altitude_radial_slepian_1}
+\caption{Function 5 for radial-derivative data over Africa, as a potential on the surface (left) and as the negative radial derivative at 400\,km (right).}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item \fn{scalupderivative}\texttt{(coef, rsat, rplanet, L)} turns surface potential coefficients into coefficients of the negative radial derivative at \texttt{rsat}. Change \texttt{rsat} to see the derivative at any other radius.
+\item \fn{out2on} changes the column to ADDMON order, which \fn{coef2lmcosi} reads by default.
+\end{itemize}
+
+\section{Regions centered anywhere}
+
+For caps and rings away from the north pole, use the \texttt{toJp} functions. They take the center longitude and colatitude in degrees, a spin angle, and the number of functions \texttt{J} to compute.
+
+\recipe{altitude_rotated_cap}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{altitude_rotated_cap_1}
+\caption{The best potential-data function for a $16^\circ$ cap centered at longitude $90^\circ$, colatitude $20^\circ$, seen from above the north pole at 400\,km.}
+\end{figure}
+
+\fn{glmalphauptoJp} works the same way for radial-derivative data.
+
+%======================================================================
+\chapter{Inverting satellite data for a potential field}\label{ch:inv}
+
+This chapter turns the functions of Chapter~\ref{ch:alt} into a working inversion: from data at altitude to the potential on the surface. The recipes are synthetic tests. They make data from a known potential, so the result can be checked. With real data, you skip the first steps and load your own \texttt{data}, \texttt{rad}, \texttt{theta} and \texttt{phi}.
+
+\section{Radial-derivative data with \texttt{LocalIntField}}
+
+\fn{LocalIntField} does the whole inversion in one call: it builds the Slepian functions, evaluates them at the data points (each at its own altitude), fits them and returns the surface potential.
+
+\recipe{invert_radial_data}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{invert_radial_data_1}
+\includegraphics[width=0.8\linewidth]{invert_radial_data_2}
+\caption{Top: true potential, inverted potential and their difference, all with the same color range. Inside Africa the difference is small; outside, the data say nothing. Bottom: data locations and altitudes.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item \fn{rGscal} evaluates the negative radial derivative of a potential at any set of points and radii. Here it makes the synthetic data; with real data you do not need it.
+\item Give \fn{LocalIntField} the average data radius \texttt{rsat} as its last required input. If you leave it out it uses the mean of \texttt{rad}, which gives a slightly different set of functions each time.
+\item Each data point keeps its own radius \texttt{rad}; the average only sets which functions are used.
+\item \fn{LocalIntField} returns ADDMON coefficients in the unit normalization, hence \texttt{coef2lmcosi(coef/sqrt(4*pi))} for plotting.
+\end{itemize}
+
+\textbf{More options.} Inputs after \texttt{rsat}, in order:
+\begin{center}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Input & Use \\
+\midrule
+\texttt{rotcoord} & center \texttt{[lon colat]} in degrees for caps and rings away from the pole \\
+\texttt{loadJ} & for such caps, how many functions to compute and save \\
+\texttt{savename} & a name for saving the evaluated functions, to speed up repeated runs \\
+\texttt{niter} & number of rounds of iteratively reweighted least squares, which reduces the pull of outliers \\
+\texttt{weights} & your own weight for each datum \\
+\texttt{lambda}, \texttt{coef0} & damping: keeps the solution close to the reference model \texttt{coef0} (radial data only) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+Leave an input empty (\texttt{[]}) to use its default.
+
+\section{Choosing the number of functions $J$}
+
+$J$ is the main choice in every inversion. Too few functions miss detail; too many fit the noise. In a synthetic test you can measure the error directly:
+
+\recipe{choose_J}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.7\linewidth]{choose_J_1}
+\caption{Error inside Africa for different $J$, with noise at 20\% of the mean data size. The error is lowest for $J$ between about 40 and 70.}
+\end{figure}
+
+With real data the truth is unknown. Common approaches are to hold back part of the data, fit the rest, and pick the $J$ that predicts the held-back part best; or to run synthetic tests like this one with a noise level and data coverage that match your data. Figure~\ref{fig:pyselect} in Chapter~\ref{ch:real} shows the held-back approach.
+
+\section{Potential data}
+
+When the data are values of the potential itself, the inversion has no single-call function, but it takes only a few lines. \fn{evalManyCoefPotUpInt} evaluates any set of potential coefficients at points with their own radii.
+
+\recipe{invert_potential_data}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{invert_potential_data_1}
+\caption{Inversion of potential data at 350--450\,km altitude over Africa with 40 Slepian functions.}
+\end{figure}
+
+This recipe keeps everything in ADDMOUT order, the order \fn{glmalphapotup} uses, so \fn{coef2lmcosi} gets a second input of 1.
+
+%======================================================================
+\chapter{Vector spherical harmonics}\label{ch:vsh}
+
+Vector data, such as all three parts of a magnetic field, are described with vector spherical harmonics. See Chapter~4 in the \texttt{edu} folder for the full picture. The toolbox has four kinds:
+
+\begin{center}
+\begin{tabularx}{\linewidth}{llX}
+\toprule
+Kind & Function & Describes \\
+\midrule
+$E_{lm}$ & \fn{elm} & gradient of a potential from sources \textit{below} (inside the planet) \\
+$F_{lm}$ & \fn{flm} & gradient of a potential from sources \textit{above} (for example currents in space) \\
+$B_{lm}$ & \fn{blmclm} & a tangential field that flows out of or into points \\
+$C_{lm}$ & \fn{blmclm} & a tangential field that swirls (toroidal); not a gradient \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+$E$ and $F$ have radial and tangential parts. $B$ and $C$ are tangential only.
+
+\section{One vector harmonic}
+
+\recipe{vector_harmonic_single}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{vector_harmonic_single_1}
+\caption{$E_{2,-1}$: radial part as color, tangential part as arrows.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item \fn{elm}\texttt{(l, theta, phi)} returns all harmonics up to degree \texttt{l}, one per row, in ADDMOUT order. The row for degree $l$ and order $m$ is $l^2 + l + m + 1$.
+\item Each row is a grid flattened into one line; \fn{reshape} turns it back into a latitude-by-longitude grid.
+\item Arrows are drawn on a coarser grid than the color so they stay readable.
+\end{itemize}
+
+\section{The four kinds side by side}
+
+\recipe{vector_harmonic_types}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{vector_harmonic_types_1}
+\caption{$E_{2,1}$, $F_{2,1}$, $B_{2,1}$ and $C_{2,1}$. $E$ and $F$ share the same radial pattern but differ in how strongly the radial part weighs against the tangential part. The $B$ arrows spread from and gather into points; the $C$ arrows circle around them.}
+\end{figure}
+
+\fn{flm} keeps a row of zeros for degree 0, so its rows line up with those of \fn{elm}. For a single degree and order, \fn{blmclm} returns grids directly: \texttt{B\{1\}} colatitudinal and \texttt{B\{2\}} longitudinal parts.
+
+\section{A vector field from coefficients}
+
+\recipe{vector_field_from_coefficients}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{vector_field_from_coefficients_1}
+\caption{A random internal-source field up to degree 10.}
+\end{figure}
+
+\textbf{Notes}
+\begin{itemize}
+\item \fn{elm2xyz} returns a cell: \texttt{r\{1\}} radial, \texttt{r\{2\}} colatitudinal and \texttt{r\{3\}} longitudinal parts.
+\item For external fields use \fn{flm2xyz} with a table that starts at degree 1. For tangential fields use \fn{blmclm2xyz}\texttt{(blmcosi, clmcosi, res)}, which returns a three-dimensional array with the longitudinal part in \texttt{(:,:,1)} and the colatitudinal part in \texttt{(:,:,2)}.
+\end{itemize}
+
+%======================================================================
+\chapter{Vector Slepian functions}\label{ch:vslep}
+
+Vector Slepian functions are concentrated vector fields, built from the vector harmonics of Chapter~\ref{ch:vsh}. Each kind of harmonic gives a kind of Slepian function:
+
+\begin{center}
+\begin{tabularx}{\linewidth}{L{0.5\linewidth}Y}
+\toprule
+Function & Built from \\
+\midrule
+\fn{gradvecglmalpha} & $E_{lm}$: internal sources \\
+\fn{outgradvecglmalpha} & $F_{lm}$: external sources \\
+\fn{inoutgradvecglmalpha} & $E_{lm}$ and $F_{lm}$ together \\
+\fn{torvecglmalpha} & $C_{lm}$: toroidal fields \\
+\fn{vectorslepian}, \fn{capvectorslepian} & $B_{lm}$ and $C_{lm}$: tangential fields \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The internal and external kinds are described in [FIND CITATION: gradient vector Slepian functions at satellite altitude, Plattner and Simons, Handbook of Geomathematics]. Chapter~5 in the \texttt{edu} folder is still being written.
+
+\section{Internal sources}
+
+\recipe{vecslep_internal}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{vecslep_internal_1}
+\caption{The best internal-source vector Slepian function for Eurasia at $L=10$.}
+\end{figure}
+
+\section{External sources}
+
+The recipe \texttt{vecslep\_external.m} is the same as the one above except for three lines:
+\begin{lstlisting}
+[G, V] = outgradvecglmalpha(dom, L);
+flmcosi = fcoef2flmcosi(G(:,index), 1);
+[r, lon, lat] = flm2xyz(flmcosi, res, box);
+\end{lstlisting}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{vecslep_external_1}
+\caption{The best external-source vector Slepian function for Eurasia at $L=10$. The radial part has the opposite sign relation to the arrows compared with the internal-source function.}
+\end{figure}
+
+\section{Internal and external sources together}
+
+\recipe{vecslep_internal_external}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{vecslep_internal_external_1}
+\caption{The radial parts of the internal and external pieces of the best mixed function for Eurasia ($L_{\mathrm{int}}=15$, $L_{\mathrm{ext}}=5$).}
+\end{figure}
+
+\section{Toroidal fields}
+
+\recipe{vecslep_toroidal}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{vecslep_toroidal_1}
+\caption{The best toroidal Slepian function for North America at $L=10$: size as shading, direction as arrows.}
+\end{figure}
+
+\section{Tangential fields}\label{sec:tangential}
+
+\recipe{vecslep_tangential}
+
+\IfFileExists{images/vecslep_tangential_1.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{vecslep_tangential_1}
+\caption{The best tangential Slepian function for Australia at $L=20$.}
+\end{figure}}{%
+\begin{figure}[H]
+\centering
+\placeholder{best tangential Slepian function for Australia (run \texttt{vecslep\_tangential.m} in MATLAB)}
+\end{figure}}
+
+For polar caps use \fn{capvectorslepian}; it can also pick the best function of a single order \texttt{m}.
+
+\section{More vector Slepian demonstrations}
+
+\texttt{demos\_slepian\_golf.m} has more ready-made examples:
+\begin{center}
+\begin{tabularx}{\linewidth}{L{0.3\linewidth}Y}
+\toprule
+Call & Shows \\
+\midrule
+\texttt{demos\_slepian\_golf(1)} & the 12 best tangential functions for Australia \\
+\texttt{demos\_slepian\_golf(2)} & tangential functions for a random polar cap \\
+\texttt{demos\_slepian\_golf(3)} & spectra of functions cut off sharply at the region edge (\fn{vectorspectral}) \\
+\texttt{demos\_slepian\_golf(4)} & the concentration-weighted sum of all vector Slepian functions for the continents (\fn{psallcons}, \fn{psconsum}) \\
+\texttt{demos\_slepian\_golf(5)} & concentration values for caps of different sizes and orders (\fn{psvals}) \\
+\texttt{demos\_slepian\_golf(10)} & writing a function to a file for the Generic Mapping Tools (Section~\ref{sec:gmt}) \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%======================================================================
+\chapter{Altitude-cognizant vector Slepian functions and vector inversion}\label{ch:vinv}
+
+\section{Vector Slepian functions at altitude}
+
+\recipe{vecslep_altitude}
+
+\IfFileExists{images/vecslep_altitude_1.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{vecslep_altitude_1}
+\caption{One altitude-cognizant gradient vector Slepian function for Africa: its potential on the surface and the three parts of its gradient at 400\,km.}
+\end{figure}}{%
+\begin{figure}[H]
+\centering
+\placeholder{altitude-cognizant gradient vector Slepian function for Africa}
+\end{figure}}
+
+\fn{vecupderivative} is the vector version of \fn{scalupderivative}: it turns surface potential coefficients into $E_{lm}$ coefficients of the gradient at radius \texttt{rsat}.
+
+\section{Inverting three-component data}
+
+\fn{LocalIntField} also accepts three-component data. It notices that there are three values per point and switches to the vector Slepian functions.
+
+\recipe{invert_vector_data}
+
+\IfFileExists{images/invert_vector_data_1.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{invert_vector_data_1}
+\caption{Inversion of three-component data over Africa with 40 functions.}
+\end{figure}}{%
+\begin{figure}[H]
+\centering
+\placeholder{inversion of three-component data over Africa}
+\end{figure}}
+
+\textbf{Notes}
+\begin{itemize}
+\item Give the data as one column, all radial values first, then all colatitudinal, then all longitudinal values, or as a cell \texttt{\{radial, colatitudinal, longitudinal\}}. \fn{rGvec} returns them in the first form.
+\item For a region made of several parts, give \texttt{dom} as a structure:
+\begin{lstlisting}
+dom.name = 'americas';
+dom.parts = {'namerica', 'samerica'};
+dom.sign = [1 1];      % 1 adds a part, -1 removes it
+\end{lstlisting}
+A part can also be a cap radius, or \texttt{[radius lon colat]} for a cap centered elsewhere. This works for vector data only.
+\end{itemize}
+
+\section{Separating internal and external fields}
+
+Satellite data contain fields from inside the planet and from currents in space. \fn{LocalIntExtField} fits both at once with mixed Slepian functions.
+
+\recipe{invert_internal_external}
+
+\IfFileExists{images/invert_internal_external_1.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{invert_internal_external_1}
+\caption{The internal field recovered from data that also contain an external field.}
+\end{figure}}{%
+\begin{figure}[H]
+\centering
+\placeholder{internal field recovered from mixed internal and external data}
+\end{figure}}
+
+\textbf{Notes}
+\begin{itemize}
+\item The coefficient vector holds $(L_{\mathrm{int}}+1)^2$ internal coefficients followed by $(L_{\mathrm{ext}}+1)^2-1$ external ones (no degree 0).
+\item \texttt{router} is the radius the external coefficients refer to; it should be at or above the highest data point.
+\item \texttt{Lint} can be a range \texttt{[Lmin Lmax]} to leave out the lowest internal degrees, for example when those are dominated by the planet's core field.
+\end{itemize}
+
+%======================================================================
+\chapter{Real data and other tools}\label{ch:real}
+
+\section{Preparing real satellite data}
+
+Chapter~8 in the \texttt{edu} folder walks through real magnetic data from the Mars Global Surveyor (MGS) spacecraft: downloading the files from the Planetary Data System (PDS), reading them (\fn{loadpds}, \fn{loadmanypds}), turning Cartesian field values into radial, southward and eastward parts (\fn{MAGcart2sph}), and cutting out a region (\fn{cutDataScript}). Those functions are in \texttt{slepian\_hotel/MGS}.
+
+Whatever the source, the inversion recipes need four column vectors of the same length:
+\begin{center}
+\begin{tabularx}{\linewidth}{lX}
+\toprule
+Variable & Contents \\
+\midrule
+\texttt{data} & measured values (for vector data: radial, then colatitudinal, then longitudinal) \\
+\texttt{rad} & radius of each measurement (planet radius plus altitude) \\
+\texttt{theta} & colatitude of each measurement, radians \\
+\texttt{phi} & longitude of each measurement, radians, from 0 to $2\pi$ \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Thinning crowded data}
+
+Satellite tracks crowd together near the poles, which gives those areas too much weight in a fit. Equal-area subsampling keeps about the same number of points per unit area.
+
+\recipe{equal_area_subsampling}
+
+\IfFileExists{images/equal_area_subsampling_1.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.9\linewidth]{equal_area_subsampling_1}
+\caption{Left: points spread evenly in latitude, so crowded near the poles. Right: after equal-area subsampling.}
+\end{figure}}{%
+\begin{figure}[H]
+\centering
+\placeholder{data before and after equal-area subsampling}
+\end{figure}}
+
+\fn{eqAreaSubs} uses the MATLAB function \fn{triangulation}, which Octave 8.4 does not have, so this recipe was not run for this edition. \todo{run in MATLAB and add the figure.}
+
+\texttt{slepian\_hotel} also has \fn{subsampleDataArea}, \fn{subsampleDataAlt}, \fn{subsampleDataTrackgap} and \fn{dataBinning} for other ways of thinning data.
+
+\section{Local power spectra}
+
+A local spectrum shows how a field's power is spread over the degrees inside a region only. \fn{localspectrumData} (in \texttt{localDataSpec}) estimates it from scattered data, using cap Slepian functions as tapers (the multitaper method):
+\begin{lstlisting}
+% data at lon, lat [degrees]; cap of radius TH [degrees] centered at
+% cen = [lon colat]; Jcof = 0 sums instead of inverting; [] = all tapers
+spec = localspectrumData(data, lon, lat, Lmax, Ltap, TH, 0, [], cen, [], 0, 0);
+\end{lstlisting}
+Asking for a second output, \texttt{[spec, specvar] = \ldots}, also returns error bars. These need saved tables of Wigner 3j and 6j symbols (numbers used to combine spherical harmonics), which \fn{wignercycle} builds once per computer.
+
+\todo{add a tested recipe. In a synthetic test for this edition (random field, $25^\circ$ cap, 6000 points, Octave 8.4) the call above returned power 10 to 20 times higher than the true spectrum, and a flat true spectrum did not come back flat, so the inputs or the normalization option (\texttt{optn}) need checking against \texttt{localDataSpec}'s own tests before a recipe goes in.} Figure~\ref{fig:pyspec} shows a working local spectrum from the Python version.
+
+The same folder has functions that fit source-depth models to local spectra (\fn{findDepthMinDiff\_*}, \fn{mindiff\_*}) and versions for data at varying altitude (\fn{localspectrumDataVarAlt}).
+
+\section{Leaving out zonal terms}
+
+\texttt{nonZonalSlepians} builds Slepian functions for polar caps that leave out all zonal (order $m=0$) terms: \fn{glmalpha\_noZonal}, \fn{gradvecglmalphaup\_noZonal} and the inversion \fn{LocalInt\_nonZonal}, which takes the same inputs as \fn{LocalIntField}. This is useful when the zonal part of the data cannot be trusted. See \texttt{testNonZonalSlepians.m} for a worked call. \todo{add a recipe and the reason for leaving out zonal terms, with [FIND CITATION: non-zonal Slepian functions].}
+
+\section{Exporting maps for the Generic Mapping Tools}\label{sec:gmt}
+
+The Generic Mapping Tools (GMT) make publication-quality maps. \fn{GMTexportfield} writes the gradient of a potential at any altitude to a GMT grid file:
+\begin{lstlisting}
+% coef: potential coefficients; alt: altitude [km]; cmp: 1 radial,
+% 2 southward, 3 eastward; res: degrees per pixel; last input 1 if
+% coef is ADDMOUT
+GMTexportfield(coef, 'myfield', rplanet, alt, cmp, [], [], [], res, 0)
+\end{lstlisting}
+\fn{GMTexportOutfield} does the same for external fields, and \fn{grdwrite2p}\texttt{(lon, flipud(lat), flipud(data), 'file.nc')} writes any gridded field. Then, in a terminal, with GMT version 5 or later:
+\begin{lstlisting}[language=bash]
+gmt grd2cpt myfield_cmp1.nc -Cpolar -E100 -T= > colorscale.cpt
+gmt grdimage myfield_cmp1.nc -Rg -JW0/20c -K -Ccolorscale.cpt > myfield.ps
+gmt pscoast -Rg -JW -W -O -K >> myfield.ps
+\end{lstlisting}
+See \texttt{demos\_slepian\_golf(10)} and \texttt{demos\_slepian\_hotel(6)}, and Chapter~8 in the \texttt{edu} folder for Octave. \todo{these export calls were not run for this edition.}
+
+\section{The Python version}
+
+\texttt{slepmag-python} is a Python conversion of a MATLAB workflow built on this software. It estimates magnetization source depth from regional satellite data: altitude-cognizant Slepian fits at high degree, a choice of $J$ with held-back data, local spectra and source-depth fits. It has its own cookbook. Two of its figures show steps that this cookbook describes only in words.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{py_worked_select}
+\caption{Made with the Python version (\texttt{slepmag-python}), not with the MATLAB code. Choosing $J$ with held-back data: the misfit to data left out of the fit (top) drops, then levels off; maps of two solutions and their difference (bottom).}
+\label{fig:pyselect}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{py_cap_spectrum}
+\caption{Made with the Python version (\texttt{slepmag-python}), not with the MATLAB code. A local spectrum in a cap with source-depth model fits (left), and the fit quality for a range of source depths and patch sizes (middle and right).}
+\label{fig:pyspec}
+\end{figure}
+
+%======================================================================
+\appendix
+
+\chapter{Quick reference}\label{app:ref}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{L{0.45\linewidth}Y}
+\toprule
+Function & What it does \\
+\midrule
+\multicolumn{2}{l}{\textit{Scalar spherical harmonics}} \\
+\fn{ylm} & evaluate harmonics at points or on a grid (unit-normalized) \\
+\fn{plm2xyz} & coefficients to field on a grid or at points (4$\pi$-normalized) \\
+\fn{xyz2plm} & field on a grid to coefficients \\
+\fn{plm2rnd} & random coefficients with a power-law spectrum \\
+\fn{plm2spec} & power spectrum of coefficients \\
+\fn{plotplm} & draw a field or coefficients on a map \\
+\fn{lmcosi2coef}, \fn{coef2lmcosi}, \fn{out2on}, \fn{addmon}, \fn{addmout} & change coefficient layouts \\
+\midrule
+\multicolumn{2}{l}{\textit{Regions and points}} \\
+\fn{randinpoly}, \fn{randpatch} & random points in a named region or a cap \\
+\fn{spharea} & area of a region as a fraction of the sphere \\
+\midrule
+\multicolumn{2}{l}{\textit{Scalar Slepian functions}} \\
+\fn{glmalpha} & named region, cap, double cap or outline \\
+\fn{glmalphaptoJ} & cap centered anywhere \\
+\fn{glmalpharing} & ring between two caps \\
+\fn{plotslep} & draw one Slepian function \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{L{0.45\linewidth}Y}
+\toprule
+Function & What it does \\
+\midrule
+\multicolumn{2}{l}{\textit{Altitude-cognizant scalar}} \\
+\fn{glmalphapotup}, \fn{glmalphapotuptoJp} & for potential data \\
+\fn{glmalphaup}, \fn{glmalphauptoJp} & for radial-derivative data \\
+\fn{potup}, \fn{scalupderivative} & continue upward or downward; radial derivative \\
+\fn{rGscal}, \fn{evalManyCoefPotUpInt} & evaluate radial derivative or potential at points and radii \\
+\fn{LocalIntField} & invert radial or vector data for the surface potential \\
+\midrule
+\multicolumn{2}{l}{\textit{Vector}} \\
+\fn{elm}, \fn{flm}, \fn{blmclm} & evaluate vector harmonics \\
+\fn{elm2xyz}, \fn{flm2xyz}, \fn{blmclm2xyz} & coefficients to vector field \\
+\fn{gradvecglmalpha}, \fn{outgradvecglmalpha}, \fn{inoutgradvecglmalpha}, \fn{torvecglmalpha}, \fn{vectorslepian}, \fn{capvectorslepian} & vector Slepian functions on the surface \\
+\fn{gradvecglmalphaup}, \fn{gradvecglmalphauptoJp} & gradient vector Slepian functions at altitude \\
+\fn{vecupderivative}, \fn{rGvec}, \fn{rGvecInOut} & gradient at altitude; evaluate at points \\
+\fn{LocalIntExtField} & invert for internal and external fields together \\
+\midrule
+\multicolumn{2}{l}{\textit{Other}} \\
+\fn{eqAreaSubs}, \fn{subsampleDataArea} & thin crowded data \\
+\fn{localspectrumData} & local power spectrum from scattered data \\
+\fn{LocalInt\_nonZonal} & inversion without zonal terms \\
+\fn{GMTexportfield}, \fn{grdwrite2p} & write maps for GMT \\
+\fn{kelicol} & red-white-blue color map \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\chapter{Troubleshooting}\label{app:trouble}
+
+\begin{description}
+\item[The field looks like noise.] The coefficient layout is wrong (Section~\ref{sec:ordering}). Check whether the function you used returns ADDMON or ADDMOUT, and give \fn{coef2lmcosi} a second input of 1 for ADDMOUT.
+\item[The field has the right shape but the wrong size.] A normalization mix-up (Section~\ref{sec:norm}): divide unit-normalized coefficients by $\sqrt{4\pi}$ before \fn{plm2xyz} or \fn{plotplm}.
+\item[A fit to data does far worse than expected.] The data and the Slepian functions were evaluated with different conventions, for example \fn{ylm} against \fn{plm2xyz}. Evaluate both the same way (Chapter~\ref{ch:fit}).
+\item[Arrows point the wrong way north--south.] The colatitudinal part points south; plot minus it as the northward part.
+\item[Named regions or map outlines fail with a missing file.] The data files are missing (Section~\ref{sec:datafiles}).
+\item[Results do not change after editing a region.] A saved result is being reloaded; delete the matching file in \texttt{IFILES}.
+\item[The first run takes minutes.] This is normal for rings, tangential and mixed vector functions and new regions; later runs reload the saved result.
+\end{description}
+
+\section*{Octave notes}
+
+These came up while making this edition with Octave 8.4.
+\begin{itemize}
+\item Altitude-cognizant vector Slepian functions for named regions stop with ``wrong type argument `complex scalar'\,''. In \texttt{slepian\_hotel/kernelepup.m}, the two file-name lines for named regions pass \texttt{i} (the imaginary unit) where \texttt{anti} is meant. MATLAB accepts this silently; Octave does not. Changing \texttt{rold,i);} to \texttt{rold,anti);} on those lines fixes it. \todo{report upstream.}
+\item Slepian functions for outlines you give yourself call \fn{hash} in \texttt{slepian\_delta}, which needs Java. If Java is not available, a small replacement that calls Octave's own \texttt{hash} function works.
+\item \fn{randinpoly} needs \fn{meanm}, which \texttt{prep\_octave.m} downloads.
+\item \fn{eqAreaSubs} needs \fn{triangulation}, which Octave 8.4 does not have.
+\item \fn{localspectrumData} needs all twelve inputs in Octave, because the last one, \texttt{Lmin}, has no default.
+\item \fn{ls2cell} calls \fn{datetime}, which Octave 8.4 does not have, and \fn{wigner3jm} contains \texttt{--sqrt}, which Octave reads as a decrement; writing \texttt{- -sqrt} fixes it.
+\item The globe view of \fn{plotplm} (method 2) did not draw correctly in Octave 8.4 without a display; the recipes use methods 1, 4 and 5.
+\item Some plotting functions call \fn{verLessThan}\texttt{('matlab', \ldots)}, which fails in Octave. A replacement that returns false works.
+\end{itemize}
+
+\chapter{Where the demonstrations fit}
+
+\begin{center}
+\begin{tabularx}{\linewidth}{L{0.45\linewidth}Y}
+\toprule
+Demonstration & Recipe in this cookbook \\
+\midrule
+\texttt{demos\_chapter\_two} & Chapter~\ref{ch:slep} \\
+\texttt{demos\_chapter\_four(4.1)} & \texttt{vector\_harmonic\_types.m} \\
+\texttt{demos\_slepian\_golf(6)}, (7), (8), (9) & \texttt{vecslep\_internal.m}, \texttt{vecslep\_external.m}, \texttt{vecslep\_internal\_external.m}, \texttt{vecslep\_toroidal.m} \\
+\texttt{demos\_slepian\_golf(1)} & \texttt{vecslep\_tangential.m} \\
+\texttt{demos\_slepian\_hotel(1)} & \texttt{altitude\_radial\_slepian.m} \\
+\texttt{demos\_slepian\_hotel(2)} & \texttt{vecslep\_altitude.m} \\
+\texttt{demos\_slepian\_hotel(3)} & \texttt{invert\_radial\_data.m} \\
+\texttt{demos\_slepian\_hotel(4)} & \texttt{invert\_vector\_data.m} \\
+\texttt{demos\_slepian\_hotel(5)} & \texttt{invert\_internal\_external.m} \\
+\texttt{demos\_slepian\_hotel(6)}, \texttt{demos\_slepian\_golf(10)} & Section~\ref{sec:gmt} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section*{References}
+
+[Simons 2006] [FIND CITATION: Slepian functions on the sphere, Simons 2006, as cited in the earlier cookbook]
+
+[Plattner and Simons 2017] [FIND CITATION: altitude-cognizant Slepian functions, Plattner and Simons 2017, as cited in the earlier cookbook]
+
+\end{document}

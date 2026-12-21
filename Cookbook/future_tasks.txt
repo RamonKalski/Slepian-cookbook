@@ -1,7 +1,33 @@
-still to do:
+still to do (cookbook, December 2026):
 
-update Scalar Slepian functions "Instructions" with Alyssa's edits. Create new (more descriptive) images and/or add color bars.
+find a working source for the data files that setup.m and prep_octave.m download
+(cont.mtl, cost.mtl, conm.mat, platm.mat, plates.mtl, Earth.mat and the region
+outlines Africa.mat etc.). In December 2026 the geoweb.princeton.edu addresses
+return 404 and alainplattner.net returns a web page. Then update setup.m and
+prep_octave.m, and remake the figures with the official outlines.
 
-possibly create Altitude-cognizant document explaining data inversion with potential field (not derivative) data.
+report upstream: slepian_hotel/kernelepup.m passes i instead of anti in the
+named-region file names (breaks in Octave).
 
-possibly edit the HELP sections of rGscal and scalupderivative to add clarity. 
+run equal_area_subsampling.m in MATLAB (Octave has no triangulation) and add
+the figure.
+
+check and add figures for the GMT export calls (Section 11.5).
+
+add a recipe for the non-zonal Slepian functions (nonZonalSlepians) with the
+reason for leaving out zonal terms.
+
+fill in the two references (Simons 2006; Plattner and Simons 2017) and the
+[FIND CITATION] placeholders.
+
+possibly edit the help sections of rGscal and scalupderivative to add clarity.
+
+done in this edition: one combined cookbook (Slepian_Cookbook.tex) with
+runnable recipes in code/; new figures with color bars; vector spherical
+harmonics and vector Slepian functions written; potential-data inversion
+added; fitting recipe corrected (the earlier ylm-based version did not
+recover the field).
+
+add a tested local-spectrum recipe (localspectrumData). A quick synthetic test
+in Octave gave power 10-20 times too high; check the inputs and the optn
+normalization against localDataSpec's own tests first.
